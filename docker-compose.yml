@@ -1,0 +1,17 @@
+services:
+  streamsphere:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: streamsphere-iptv:latest
+    container_name: streamsphere-iptv
+    ports:
+      - "${PORT:-8080}:8080"
+    environment:
+      - PORT=8080
+    volumes:
+      - iptv_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  iptv_data:

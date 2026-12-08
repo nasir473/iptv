@@ -1,0 +1,10 @@
+.git
+.gitignore
+iptv-repo
+__pycache__
+*.pyc
+*.pyo
+*.log
+.DS_Store
+data/*
+!data/catalog.json
