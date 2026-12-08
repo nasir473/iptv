@@ -2,6 +2,7 @@
 """One-time / on-demand parallel health checker for all channels in data/catalog.json."""
 
 import json
+import os
 import ssl
 import time
 import urllib.error
@@ -23,7 +24,7 @@ SSL_CTX.check_hostname = False
 SSL_CTX.verify_mode = ssl.CERT_NONE
 
 
-def check_one(ch: dict) -> tuple[int, str, str, str | None]:
+def check_one(ch: dict, timeout: int = 5) -> tuple[int, str, str, str | None]:
     url = ch["url"]
     if not url.startswith(("http://", "https://")):
         return ch["id"], "offline", "Unsupported protocol", None
@@ -38,7 +39,7 @@ def check_one(ch: dict) -> tuple[int, str, str, str | None]:
 
     req = urllib.request.Request(url, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=6, context=SSL_CTX) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=SSL_CTX) as resp:
             code = resp.getcode() or 200
             ctype = (resp.headers.get("Content-Type") or "").lower()
             sample_bytes = resp.read(2048)
@@ -76,7 +77,8 @@ def check_one(ch: dict) -> tuple[int, str, str, str | None]:
         return ch["id"], "offline", name, None
 
 
-def main():
+def run_health_check(progress_cb=None, max_workers: int = 120, timeout: int = 5):
+    """Recheck all channels (active & offline) and atomically update data/catalog.json."""
     start = time.time()
     with open(CATALOG_PATH, encoding="utf-8") as f:
         catalog = json.load(f)
@@ -84,18 +86,18 @@ def main():
     channels = catalog["channels"]
     by_id = {ch["id"]: ch for ch in channels}
     total = len(channels)
-    print(f"Checking {total} channels with 100 workers...", flush=True)
-
     counts = Counter()
     reasons = Counter()
     done = 0
 
-    with ThreadPoolExecutor(max_workers=100) as pool:
-        futures = [pool.submit(check_one, ch) for ch in channels]
+    if progress_cb:
+        progress_cb(0, total, 0, 0, 0.0)
+
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        futures = [pool.submit(check_one, ch, timeout) for ch in channels]
         for fut in as_completed(futures):
             cid, status, reason, detected_type = fut.result()
             ch = by_id[cid]
-            # Respect explicit [Geo-blocked] tag if it failed or mark reason
             if ch.get("geoBlocked") and status == "offline":
                 reason = "Geo-blocked"
             ch["status"] = status
@@ -105,24 +107,37 @@ def main():
             counts[status] += 1
             reasons[reason] += 1
             done += 1
-            if done % 1500 == 0 or done == total:
-                elapsed = time.time() - start
-                print(
-                    f"  Progress: {done}/{total} ({elapsed:.1f}s) -> "
-                    f"active={counts['active']}, offline={counts['offline']}",
-                    flush=True,
-                )
+            if progress_cb and (done % 100 == 0 or done == total):
+                progress_cb(done, total, counts["active"], counts["offline"], time.time() - start)
 
     checked_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     catalog["meta"]["checkedAt"] = checked_at
     catalog["meta"]["activeChannels"] = counts["active"]
     catalog["meta"]["offlineChannels"] = counts["offline"]
 
-    with open(CATALOG_PATH, "w", encoding="utf-8") as f:
+    tmp_path = CATALOG_PATH.with_suffix(".json.tmp")
+    with open(tmp_path, "w", encoding="utf-8") as f:
         json.dump(catalog, f, ensure_ascii=False, separators=(",", ":"))
+    os.replace(tmp_path, CATALOG_PATH)
 
     elapsed = time.time() - start
-    print(f"Done in {elapsed:.1f}s: active={counts['active']}, offline={counts['offline']}")
+    return catalog, reasons, elapsed
+
+
+def main():
+    def _cli_progress(done, total, active, offline, elapsed):
+        if done == 0:
+            print(f"Checking {total} channels with 120 workers...", flush=True)
+        elif done % 1500 == 0 or done == total:
+            print(
+                f"  Progress: {done}/{total} ({elapsed:.1f}s) -> "
+                f"active={active}, offline={offline}",
+                flush=True,
+            )
+
+    catalog, reasons, elapsed = run_health_check(progress_cb=_cli_progress)
+    meta = catalog["meta"]
+    print(f"Done in {elapsed:.1f}s: active={meta['activeChannels']}, offline={meta['offlineChannels']}")
     print("Top reasons:", reasons.most_common(12))
 
 

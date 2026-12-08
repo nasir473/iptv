@@ -341,12 +341,55 @@ html, body {
   position: sticky;
   top: var(--topbar-h);
   height: calc(100vh - var(--topbar-h));
+  overflow: hidden;
+  transition: width 0.22s ease, opacity 0.18s ease, border-color 0.22s ease;
+}
+
+.sidebar.collapsed {
+  width: 0;
+  opacity: 0;
+  border-right-color: transparent;
+  pointer-events: none;
 }
 
 .sidebar-scroll {
+  width: var(--sidebar-w);
   height: 100%;
   overflow-y: auto;
-  padding: 16px 12px 28px;
+  padding: 12px 12px 28px;
+}
+
+.sidebar-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px 10px;
+  margin-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.sidebar-brand-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.sidebar-close-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  transition: background 0.15s, color 0.15s;
+}
+.sidebar-close-btn:hover {
+  background: var(--bg-surface-hover);
+  color: var(--text);
 }
 
 .nav-group {
@@ -1370,9 +1413,17 @@ html, body {
     left: 0;
     top: var(--topbar-h);
     z-index: 45;
+    width: var(--sidebar-w);
+    opacity: 1;
+    pointer-events: auto;
     transform: translateX(-100%);
     transition: transform 0.22s ease;
     background: var(--bg-elev);
+  }
+  .sidebar.collapsed {
+    width: var(--sidebar-w);
+    opacity: 1;
+    pointer-events: auto;
   }
   .sidebar.open {
     transform: translateX(0);

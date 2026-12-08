@@ -18,7 +18,7 @@
   <!-- Top Header -->
   <header class="topbar">
     <div class="topbar-left">
-      <button id="menuToggleBtn" class="icon-btn mobile-only" aria-label="Toggle navigation" title="Menu">
+      <button id="menuToggleBtn" class="icon-btn" aria-label="Toggle left panel" aria-expanded="true" title="Toggle categories panel">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M3 6h18M3 12h18M3 18h18" stroke-linecap="round" />
         </svg>
@@ -72,6 +72,13 @@
         </svg>
       </button>
       <button id="themeToggleBtn" class="icon-btn" title="Switch Light / Dark theme" aria-label="Toggle theme">🌙</button>
+      <button id="checkStreamsBtn" class="sync-btn" title="Recheck all channels (active &amp; grayed-out) to update live availability">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M23 4v6h-6" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span id="checkStreamsLabel">Check Live</span>
+      </button>
       <button id="syncBtn" class="sync-btn" title="Re-download latest iptv-org index.m3u">
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
           <path d="M21 12a9 9 0 1 1-2.64-6.36" stroke-linecap="round" />
@@ -89,6 +96,10 @@
     <!-- Left Navigation Sidebar -->
     <aside id="sidebar" class="sidebar" aria-label="Channel categories">
       <div class="sidebar-scroll">
+        <div class="sidebar-top-row">
+          <span class="sidebar-brand-label">Browse Channels</span>
+          <button id="sidebarCloseBtn" class="sidebar-close-btn" type="button" aria-label="Close left panel" title="Close panel">✕</button>
+        </div>
         <!-- Library -->
         <section class="nav-group">
           <h2 class="nav-heading">Library</h2>

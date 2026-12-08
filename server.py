@@ -9,6 +9,7 @@ import re
 import ssl
 import sys
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -16,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import build_catalog
+import check_streams
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
@@ -33,6 +35,18 @@ SSL_CTX.verify_mode = ssl.CERT_NONE
 
 _catalog_lock = threading.Lock()
 _catalog_cache = {"raw": None, "gzip": None}
+
+_check_lock = threading.Lock()
+_check_state = {
+    "running": False,
+    "done": 0,
+    "total": 0,
+    "active": 0,
+    "offline": 0,
+    "elapsed": 0.0,
+    "checkedAt": None,
+    "error": None,
+}
 
 
 def load_catalog_bytes():
@@ -133,6 +147,8 @@ class IPTVHandler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path == "/api/refresh":
             self.handle_refresh()
+        elif parsed.path == "/api/check":
+            self.handle_start_check()
         else:
             self.send_json(404, {"error": "Not found"})
 
@@ -142,6 +158,10 @@ class IPTVHandler(BaseHTTPRequestHandler):
 
         if path == "/api/catalog":
             self.handle_catalog()
+        elif path == "/api/check/status":
+            with _check_lock:
+                snapshot = dict(_check_state)
+            self.send_json(200, snapshot)
         elif path == "/api/proxy":
             self.handle_proxy(parsed.query)
         elif path == "/api/health":
@@ -182,6 +202,55 @@ class IPTVHandler(BaseHTTPRequestHandler):
             self.send_json(200, {"ok": True, "totalChannels": cat["meta"]["totalChannels"]})
         except Exception as exc:
             self.send_json(500, {"ok": False, "error": str(exc)})
+
+    def handle_start_check(self):
+        with _check_lock:
+            if _check_state["running"]:
+                self.send_json(200, {"ok": True, "alreadyRunning": True, **_check_state})
+                return
+            _check_state.update({
+                "running": True,
+                "done": 0,
+                "total": 0,
+                "active": 0,
+                "offline": 0,
+                "elapsed": 0.0,
+                "error": None,
+            })
+
+        def _worker():
+            def _on_progress(done, total, active, offline, elapsed):
+                with _check_lock:
+                    _check_state.update({
+                        "done": done,
+                        "total": total,
+                        "active": active,
+                        "offline": offline,
+                        "elapsed": round(elapsed, 1),
+                    })
+
+            try:
+                catalog, _, elapsed = check_streams.run_health_check(progress_cb=_on_progress)
+                invalidate_catalog_cache()
+                meta = catalog["meta"]
+                with _check_lock:
+                    _check_state.update({
+                        "running": False,
+                        "done": meta["totalChannels"],
+                        "total": meta["totalChannels"],
+                        "active": meta["activeChannels"],
+                        "offline": meta["offlineChannels"],
+                        "elapsed": round(elapsed, 1),
+                        "checkedAt": meta.get("checkedAt"),
+                        "error": None,
+                    })
+            except Exception as exc:
+                with _check_lock:
+                    _check_state.update({"running": False, "error": str(exc)})
+
+        threading.Thread(target=_worker, daemon=True).start()
+        with _check_lock:
+            self.send_json(202, {"ok": True, "started": True, **_check_state})
 
     def handle_proxy(self, query_str: str):
         qs = urllib.parse.parse_qs(query_str)

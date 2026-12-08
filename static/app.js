@@ -6,6 +6,7 @@
   const RECENT_KEY = "streamsphere_recent_v1";
   const PROXY_MODE_KEY = "streamsphere_proxy_mode_v1";
   const THEME_KEY = "streamsphere_theme_v1";
+  const SIDEBAR_KEY = "streamsphere_sidebar_collapsed_v1";
 
   const state = {
     catalog: null,
@@ -47,8 +48,11 @@
     hideGeoBtn: $("hideGeoBtn"),
     viewModeBtn: $("viewModeBtn"),
     themeToggleBtn: $("themeToggleBtn"),
+    checkStreamsBtn: $("checkStreamsBtn"),
+    checkStreamsLabel: $("checkStreamsLabel"),
     syncBtn: $("syncBtn"),
     menuToggleBtn: $("menuToggleBtn"),
+    sidebarCloseBtn: $("sidebarCloseBtn"),
     sidebar: $("sidebar"),
     sidebarBackdrop: $("sidebarBackdrop"),
     sidebarCollectionsIndian: $("sidebarCollectionsIndian"),
@@ -170,8 +174,59 @@
     }
   }
 
+  let checkPollTimer = null;
+
+  async function pollHealthStatus() {
+    try {
+      const res = await fetch("/api/check/status");
+      const st = await res.json();
+      if (st.running) {
+        els.checkStreamsBtn.classList.add("spinning");
+        const pct = st.total > 0 ? Math.round((st.done / st.total) * 100) : 0;
+        els.checkStreamsLabel.textContent = st.total > 0 ? `Checking ${pct}%` : "Starting…";
+        checkPollTimer = setTimeout(pollHealthStatus, 2000);
+        return;
+      }
+      els.checkStreamsBtn.classList.remove("spinning");
+      els.checkStreamsLabel.textContent = "Check Live";
+      if (st.error) {
+        showToast(`Health check error: ${st.error}`);
+        return;
+      }
+      if (st.total > 0) {
+        const catRes = await fetch("/api/catalog");
+        hydrateCatalog(await catRes.json());
+        showToast(`Checked ${st.total.toLocaleString()} channels: ${st.active.toLocaleString()} active, ${st.offline.toLocaleString()} unavailable`);
+      }
+    } catch (err) {
+      els.checkStreamsBtn.classList.remove("spinning");
+      els.checkStreamsLabel.textContent = "Check Live";
+      showToast(`Check status error: ${err.message}`);
+    }
+  }
+
+  async function checkOngoingHealthPoll() {
+    try {
+      const res = await fetch("/api/check/status");
+      const st = await res.json();
+      if (st.running) {
+        els.checkStreamsBtn.classList.add("spinning");
+        const pct = st.total > 0 ? Math.round((st.done / st.total) * 100) : 0;
+        els.checkStreamsLabel.textContent = st.total > 0 ? `Checking ${pct}%` : "Checking…";
+        clearTimeout(checkPollTimer);
+        checkPollTimer = setTimeout(pollHealthStatus, 2000);
+      }
+    } catch {
+      // ignore startup check error
+    }
+  }
+
   async function init() {
     applyTheme(localStorage.getItem(THEME_KEY) || "light");
+    if (localStorage.getItem(SIDEBAR_KEY) === "1") {
+      els.sidebar.classList.add("collapsed");
+      els.menuToggleBtn.setAttribute("aria-expanded", "false");
+    }
     els.proxyModeSelect.value = state.proxyMode;
     bindEvents();
     try {
@@ -179,6 +234,7 @@
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const catalog = await resp.json();
       hydrateCatalog(catalog);
+      checkOngoingHealthPoll();
     } catch (err) {
       els.totalCountBadge.textContent = "Failed to load catalog";
       showToast(`Error loading channels: ${err.message}`);
@@ -996,15 +1052,24 @@
       }
     });
 
-    // Sidebar toggle on mobile
-    els.menuToggleBtn.addEventListener("click", () => {
-      els.sidebar.classList.toggle("open");
-      els.sidebarBackdrop.classList.toggle("open");
-    });
-    els.sidebarBackdrop.addEventListener("click", () => {
-      els.sidebar.classList.remove("open");
-      els.sidebarBackdrop.classList.remove("open");
-    });
+    // Sidebar toggle (works on both desktop & mobile)
+    const toggleSidebar = (forceClose = false) => {
+      if (window.innerWidth <= 860) {
+        const willOpen = forceClose ? false : !els.sidebar.classList.contains("open");
+        els.sidebar.classList.toggle("open", willOpen);
+        els.sidebarBackdrop.classList.toggle("open", willOpen);
+        els.menuToggleBtn.setAttribute("aria-expanded", String(willOpen));
+      } else {
+        const willCollapse = forceClose ? true : !els.sidebar.classList.contains("collapsed");
+        els.sidebar.classList.toggle("collapsed", willCollapse);
+        localStorage.setItem(SIDEBAR_KEY, willCollapse ? "1" : "0");
+        els.menuToggleBtn.setAttribute("aria-expanded", String(!willCollapse));
+      }
+    };
+
+    els.menuToggleBtn.addEventListener("click", () => toggleSidebar(false));
+    els.sidebarCloseBtn.addEventListener("click", () => toggleSidebar(true));
+    els.sidebarBackdrop.addEventListener("click", () => toggleSidebar(true));
 
     els.brandHome.addEventListener("click", (e) => {
       e.preventDefault();
@@ -1118,6 +1183,28 @@
     els.themeToggleBtn.addEventListener("click", () => {
       const current = document.documentElement.getAttribute("data-theme") || "light";
       applyTheme(current === "light" ? "dark" : "light");
+    });
+
+    // Check Live availability button (rechecks all active & offline channels)
+    els.checkStreamsBtn.addEventListener("click", async () => {
+      if (els.checkStreamsBtn.classList.contains("spinning")) {
+        showToast("Channel availability check is already running…");
+        return;
+      }
+      els.checkStreamsBtn.classList.add("spinning");
+      els.checkStreamsLabel.textContent = "Starting…";
+      showToast("Rechecking all channels (active & grayed-out)…");
+      try {
+        const res = await fetch("/api/check", { method: "POST" });
+        const data = await res.json();
+        if (!data.ok) throw new Error(data.error || "Failed to start check");
+        clearTimeout(checkPollTimer);
+        checkPollTimer = setTimeout(pollHealthStatus, 1500);
+      } catch (err) {
+        els.checkStreamsBtn.classList.remove("spinning");
+        els.checkStreamsLabel.textContent = "Check Live";
+        showToast(`Check error: ${err.message}`);
+      }
     });
 
     // Sync M3U button
